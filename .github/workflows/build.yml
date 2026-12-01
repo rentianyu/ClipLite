@@ -1,0 +1,79 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '构建后覆盖上传到 Release dev-latest（便于直接下载）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境信息
+        shell: pwsh
+        run: |
+          cmake --version | Select-Object -First 1
+          (Get-Command cl.exe -ErrorAction SilentlyContinue) | ForEach-Object { $_.Source }
+
+      - name: 配置（x64 Release）
+        run: cmake -S . -B build-x64 -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
+
+      - name: 构建
+        run: cmake --build build-x64 --config Release --parallel
+
+      - name: 测试（隔离数据目录）
+        shell: pwsh
+        run: |
+          $env:CLIPLITE_TEST_DATA_DIR = Join-Path $env:RUNNER_TEMP 'cliplite-test'
+          New-Item -ItemType Directory -Force -Path $env:CLIPLITE_TEST_DATA_DIR | Out-Null
+          ctest --test-dir build-x64 -C Release --output-on-failure
+
+      - name: 产物信息
+        shell: pwsh
+        run: |
+          $exe = Get-Item build-x64\Release\ClipLite.exe
+          "exe: {0}  ({1:N0} bytes)" -f $exe.FullName, $exe.Length
+          (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipLite-x64-${{ github.sha }}
+          path: build-x64/Release/ClipLite.exe
+          if-no-files-found: error
+
+      - name: 发布到 dev-latest（仅手动触发）
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = @"
+          自动构建，非上游官方发布。
+          上游：https://github.com/wxh-777/ClipLite
+          提交：${{ github.sha }}
+          许可：PolyForm Noncommercial License 1.0.0（仅限非商业使用）
+          "@
+          gh release view dev-latest --repo ${{ github.repository }} 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create dev-latest --repo ${{ github.repository }} --title "dev-latest（自动构建）" --notes $notes --prerelease
+          } else {
+            gh release edit dev-latest --repo ${{ github.repository }} --notes $notes
+          }
+          gh release upload dev-latest build-x64\Release\ClipLite.exe --repo ${{ github.repository }} --clobber
