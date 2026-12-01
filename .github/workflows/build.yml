@@ -23,7 +23,7 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 环境信息
         shell: pwsh
@@ -59,7 +59,7 @@ jobs:
           (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
 
       - name: 上传构建产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ClipLite-x64-${{ github.sha }}
           path: build-x64/Release/ClipLite.exe
